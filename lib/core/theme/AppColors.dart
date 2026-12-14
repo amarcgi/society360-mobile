@@ -24,6 +24,7 @@ class AppColors {
   static const Color success     = Color(0xFF00B37E);
   static const Color error       = Color(0xFFFF4D4F);
   static const Color warning     = Color(0xFFFFAD14);
+  static const Color info        = Color(0xFF1E88E5);
 
   // ── Border ───────────────────────────────
   static const Color border      = Color(0xFFE1E8F0);

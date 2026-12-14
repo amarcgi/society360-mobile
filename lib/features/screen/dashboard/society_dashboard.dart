@@ -64,6 +64,8 @@ class _SocietyDashboardState extends State<SocietyDashboard> {
 
   @override
   Widget build(BuildContext context) {
+
+
     return BlocConsumer<SocietyDashboardBloc, SocietyDashboardState>(
       bloc: _societyDashboardBloc,
       listener: (context, state) {

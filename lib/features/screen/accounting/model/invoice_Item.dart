@@ -1,3 +1,4 @@
+/*
 class InvoiceItem {
   final double dueAmount;
   final String billingMonth;
@@ -107,7 +108,7 @@ class InvoiceItem {
       penaltyReason: json['penaltyReason']?.toString() ?? '',
       societyId: json['societyId']?.toString() ?? '',
       status: json['status']?.toString() ?? '',
-      totalDueAmount: readDouble('total_due_amount'),
+      totalDueAmount: readDouble('totalDueAmount'),
       type: json['type']?.toString() ?? '',
       paidAmount: readDouble('paidAmount'),
       balanceAmount: readDouble('balanceAmount'),
@@ -137,3 +138,4 @@ class InvoiceItem {
     'invoiceGeneratedBy': invoiceGeneratedBy,
   };
 }
+*/

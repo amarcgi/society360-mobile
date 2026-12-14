@@ -34,7 +34,7 @@ class _AccountingMainScreenState extends State<AccountingMainScreen> with Single
     super.initState();
     _tabController = TabController(length: 3, vsync: this);
     _accountingBloc = sl<AccountingBloc>();
-
+    /*
     final details = sl<SocietyDashboardDetailsStore>().details;
     if (details != null) {
       _accountingBloc.add(
@@ -45,7 +45,7 @@ class _AccountingMainScreenState extends State<AccountingMainScreen> with Single
           mobileNo: details.registeredMobileNo,
         ),
       );
-    }
+    }*/
   }
 
   @override
@@ -77,8 +77,8 @@ class _AccountingMainScreenState extends State<AccountingMainScreen> with Single
           controller: _tabController,
           children: [
             DuesScreen(accountingBloc: _accountingBloc),
-             StatementScreen(accountingBloc: _accountingBloc),
-             ExpensesScreen(accountingBloc: _accountingBloc),
+            StatementScreen(accountingBloc: _accountingBloc),
+            ExpensesScreen(accountingBloc: _accountingBloc),
           ],
         ),
       ),

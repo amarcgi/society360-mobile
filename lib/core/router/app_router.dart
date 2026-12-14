@@ -114,7 +114,8 @@ class AppRouter {
           return PaymentCheckoutScreen(
             payableAmount: args.payableAmount,
             isPartial: args.isPartial,
-            invoices: args.invoices,
+            transactions: args.transactions,
+            //invoices: args.invoices,
             gatewayFeePercentage: args.gatewayFeePercentage,
             onPaymentConfirm: args.onPaymentConfirm,
           );

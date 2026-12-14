@@ -3,7 +3,8 @@ import 'package:flutter/services.dart';
 
 import '../../../core/shared/widgets/app_bar.dart';
 import '../../../core/theme/AppColors.dart';
-import 'model/invoice_Item.dart';
+import 'model/flatStatementTransaction.dart';
+
 
 enum PaymentMethod { upi, card, netBanking }
 
@@ -14,7 +15,7 @@ class PaymentCheckoutResult {
   final bool isPartial;
   final PaymentMethod method;
   final String? paymentReference;
-  final List<InvoiceItem> invoices;
+  final List<FlatStatementTransaction> transactions;
 
   const PaymentCheckoutResult({
     required this.payableAmount,
@@ -22,7 +23,7 @@ class PaymentCheckoutResult {
     required this.finalTotal,
     required this.isPartial,
     required this.method,
-    required this.invoices,
+    required this.transactions,
     this.paymentReference,
   });
 }
@@ -30,7 +31,7 @@ class PaymentCheckoutResult {
 class PaymentCheckoutScreen extends StatefulWidget {
   final double payableAmount;
   final bool isPartial;
-  final List<InvoiceItem> invoices;
+  final List<FlatStatementTransaction> transactions;
   final double gatewayFeePercentage;
   final void Function(PaymentCheckoutResult result)? onPaymentConfirm;
 
@@ -38,8 +39,8 @@ class PaymentCheckoutScreen extends StatefulWidget {
     super.key,
     required this.payableAmount,
     required this.isPartial,
-    required this.invoices,
-    this.gatewayFeePercentage = 0.0, // Set e.g. 1.5 if charging convenience fee
+    required this.transactions,
+    this.gatewayFeePercentage = 0.0,
     this.onPaymentConfirm,
   });
 
@@ -74,11 +75,15 @@ class _PaymentCheckoutScreenState extends State<PaymentCheckoutScreen> {
   String? _validationError;
   bool _isProcessing = false;
 
-  double get _invoicesBaseTotal =>
-      widget.invoices.fold(0.0, (sum, item) => sum + item.dueAmount);
+  double get _transactionsBaseTotal => widget.transactions.fold(
+    0.0,
+        (sum, tx) => sum + (tx.dueAmount ?? 0.0),
+  );
 
-  double get _invoicesPenaltyTotal =>
-      widget.invoices.fold(0.0, (sum, item) => sum + item.penaltyAmount);
+  double get _transactionsPenaltyTotal => widget.transactions.fold(
+    0.0,
+        (sum, tx) => sum + (tx.creditAdjustmentAmount ?? 0.0),
+  );
 
   double get _gatewayFee =>
       (widget.payableAmount * widget.gatewayFeePercentage) / 100.0;
@@ -100,21 +105,24 @@ class _PaymentCheckoutScreenState extends State<PaymentCheckoutScreen> {
 
     if (_selectedMethod == PaymentMethod.upi) {
       final upi = _upiIdController.text.trim();
-      // If user typed a UPI ID, validate basic format; otherwise allow quick app selection
       if (upi.isNotEmpty && !RegExp(r'^[\w.\-]+@[\w]+$').hasMatch(upi)) {
-        setState(() => _validationError = 'Enter a valid UPI ID (e.g. name@okaxis)');
+        setState(
+              () => _validationError = 'Enter a valid UPI ID (e.g. name@okaxis)',
+        );
         return false;
       }
       return true;
     }
 
     if (_selectedMethod == PaymentMethod.card) {
-      final digitsOnly = _cardNumberController.text.replaceAll(RegExp(r'\s+'), '');
+      final digitsOnly =
+      _cardNumberController.text.replaceAll(RegExp(r'\s+'), '');
       if (digitsOnly.length < 12 || digitsOnly.length > 19) {
         setState(() => _validationError = 'Enter a valid card number');
         return false;
       }
-      if (!RegExp(r'^(0[1-9]|1[0-2])\/\d{2}$').hasMatch(_expiryController.text.trim())) {
+      if (!RegExp(r'^(0[1-9]|1[0-2])\/\d{2}$')
+          .hasMatch(_expiryController.text.trim())) {
         setState(() => _validationError = 'Enter expiry in MM/YY format');
         return false;
       }
@@ -153,7 +161,8 @@ class _PaymentCheckoutScreenState extends State<PaymentCheckoutScreen> {
           : _selectedUpiApp;
     } else if (_selectedMethod == PaymentMethod.card) {
       final digits = _cardNumberController.text.replaceAll(RegExp(r'\s+'), '');
-      final last4 = digits.length >= 4 ? digits.substring(digits.length - 4) : digits;
+      final last4 =
+      digits.length >= 4 ? digits.substring(digits.length - 4) : digits;
       reference = 'Card •••• $last4';
     } else {
       reference = _selectedBank;
@@ -166,10 +175,9 @@ class _PaymentCheckoutScreenState extends State<PaymentCheckoutScreen> {
       isPartial: widget.isPartial,
       method: _selectedMethod,
       paymentReference: reference,
-      invoices: widget.invoices,
+      transactions: widget.transactions,
     );
 
-    // Simulate brief handoff or let parent/BLoC handle gateway
     await Future.delayed(const Duration(milliseconds: 300));
     if (!mounted) return;
 
@@ -200,14 +208,14 @@ class _PaymentCheckoutScreenState extends State<PaymentCheckoutScreen> {
               Text('Details: $reference'),
             ],
             const SizedBox(height: 6),
-            Text('Invoices: ${widget.invoices.length}'),
+            Text('Items: ${widget.transactions.length}'),
           ],
         ),
         actions: [
           ElevatedButton(
             onPressed: () {
-              Navigator.pop(dialogCtx); // Close dialog
-              Navigator.pop(context, result); // Return result to previous screen
+              Navigator.pop(dialogCtx);
+              Navigator.pop(context, result);
             },
             style: ElevatedButton.styleFrom(
               backgroundColor: AppColors.primary,
@@ -233,7 +241,8 @@ class _PaymentCheckoutScreenState extends State<PaymentCheckoutScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final double differenceFromSelected = _invoicesBaseTotal - widget.payableAmount;
+    final double differenceFromSelected =
+        _transactionsBaseTotal - widget.payableAmount;
 
     return Scaffold(
       backgroundColor: AppColors.background,
@@ -247,11 +256,8 @@ class _PaymentCheckoutScreenState extends State<PaymentCheckoutScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // 1. Complete Payment Breakup Card
               _buildBreakupCard(differenceFromSelected),
               const SizedBox(height: 20),
-
-              // 2. Payment Method Selector
               const Text(
                 'SELECT PAYMENT METHOD',
                 style: TextStyle(
@@ -264,10 +270,7 @@ class _PaymentCheckoutScreenState extends State<PaymentCheckoutScreen> {
               const SizedBox(height: 10),
               _buildMethodSelectorTiles(),
               const SizedBox(height: 14),
-
-              // 3. Method-Specific Form Inputs
               _buildMethodDetailsForm(),
-
               if (_validationError != null) ...[
                 const SizedBox(height: 12),
                 Container(
@@ -280,7 +283,11 @@ class _PaymentCheckoutScreenState extends State<PaymentCheckoutScreen> {
                   ),
                   child: Row(
                     children: [
-                      const Icon(Icons.error_outline, color: Colors.red, size: 18),
+                      const Icon(
+                        Icons.error_outline,
+                        color: Colors.red,
+                        size: 18,
+                      ),
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
@@ -292,10 +299,7 @@ class _PaymentCheckoutScreenState extends State<PaymentCheckoutScreen> {
                   ),
                 ),
               ],
-
               const SizedBox(height: 24),
-
-              // 4. Final Payment Button
               SizedBox(
                 width: double.infinity,
                 height: 54,
@@ -371,31 +375,37 @@ class _PaymentCheckoutScreenState extends State<PaymentCheckoutScreen> {
                   style: TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.bold,
-                    color: widget.isPartial ? Colors.orange.shade800 : Colors.green.shade800,
+                    color: widget.isPartial
+                        ? Colors.orange.shade800
+                        : Colors.green.shade800,
                   ),
                 ),
               ),
             ],
           ),
           const SizedBox(height: 12),
-
-          // Included invoices summary
-          ...widget.invoices.map(
-                (inv) => Padding(
+          ...widget.transactions.map((tx) {
+            final label = tx.invoiceType ?? tx.transactionType ?? 'Invoice';
+            final invNo = tx.invoiceNumber ?? 'N/A';
+            final due = tx.dueAmount ?? 0.0;
+            return Padding(
               padding: const EdgeInsets.symmetric(vertical: 4),
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Expanded(
                     child: Text(
-                      '${inv.title} (${inv.invoiceNumber})',
-                      style: const TextStyle(fontSize: 13, color: AppColors.textSecondary),
+                      '$label ($invNo)',
+                      style: const TextStyle(
+                        fontSize: 13,
+                        color: AppColors.textSecondary,
+                      ),
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
                   const SizedBox(width: 8),
                   Text(
-                    '₹${inv.dueAmount.toStringAsFixed(2)}',
+                    '₹${due.toStringAsFixed(2)}',
                     style: const TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.w600,
@@ -404,16 +414,17 @@ class _PaymentCheckoutScreenState extends State<PaymentCheckoutScreen> {
                   ),
                 ],
               ),
-            ),
-          ),
-
+            );
+          }),
           const Divider(height: 20),
-
-          _breakupRow('Selected Dues Subtotal', '₹${_invoicesBaseTotal.toStringAsFixed(2)}'),
-          if (_invoicesPenaltyTotal > 0)
+          _breakupRow(
+            'Selected Dues Subtotal',
+            '₹${_transactionsBaseTotal.toStringAsFixed(2)}',
+          ),
+          if (_transactionsPenaltyTotal > 0)
             _breakupRow(
-              'Recorded Invoice Penalties',
-              '₹${_invoicesPenaltyTotal.toStringAsFixed(2)}',
+              'Credit Adjustments',
+              '₹${_transactionsPenaltyTotal.toStringAsFixed(2)}',
             ),
           if (widget.isPartial && differenceFromSelected > 0)
             _breakupRow(
@@ -427,11 +438,11 @@ class _PaymentCheckoutScreenState extends State<PaymentCheckoutScreen> {
           ),
           _breakupRow(
             'Gateway / Convenience Fee',
-            _gatewayFee == 0 ? '₹0.00 (Free)' : '₹${_gatewayFee.toStringAsFixed(2)}',
+            _gatewayFee == 0
+                ? '₹0.00 (Free)'
+                : '₹${_gatewayFee.toStringAsFixed(2)}',
           ),
-
           const Divider(height: 20),
-
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
@@ -559,18 +570,9 @@ class _PaymentCheckoutScreenState extends State<PaymentCheckoutScreen> {
                 ],
               ),
             ),
-            Radio<PaymentMethod>(
-              value: method,
-              groupValue: _selectedMethod,
-              activeColor: const Color(0xFF0F2D52),
-              onChanged: (val) {
-                if (val != null) {
-                  setState(() {
-                    _selectedMethod = val;
-                    _validationError = null;
-                  });
-                }
-              },
+            Icon(
+              selected ? Icons.radio_button_checked : Icons.radio_button_unchecked,
+              color: selected ? const Color(0xFF0F2D52) : AppColors.textSecondary,
             ),
           ],
         ),
@@ -601,7 +603,8 @@ class _PaymentCheckoutScreenState extends State<PaymentCheckoutScreen> {
                 spacing: 8,
                 runSpacing: 8,
                 children: _upiApps.map((app) {
-                  final active = _selectedUpiApp == app && _upiIdController.text.trim().isEmpty;
+                  final active = _selectedUpiApp == app &&
+                      _upiIdController.text.trim().isEmpty;
                   return ChoiceChip(
                     label: Text(app),
                     selected: active,
@@ -721,7 +724,7 @@ class _PaymentCheckoutScreenState extends State<PaymentCheckoutScreen> {
             border: Border.all(color: AppColors.border),
           ),
           child: DropdownButtonFormField<String>(
-            value: _selectedBank,
+            initialValue: _selectedBank,
             decoration: InputDecoration(
               labelText: 'Select Bank',
               prefixIcon: const Icon(Icons.account_balance),

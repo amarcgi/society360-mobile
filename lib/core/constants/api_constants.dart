@@ -21,6 +21,9 @@ class ApiConstants {
       '/api/raise_complains';
   static const String invoices =
       '/api/invoices';
+
+  static const String flatStatements = '/api/flat_statements';
+
   static const String visitors =
       '/api/visitors';
   static const String packages =

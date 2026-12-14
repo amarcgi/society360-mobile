@@ -1,16 +1,27 @@
+import 'dart:convert';
+
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:intl/intl.dart';
+import 'package:society360_app/features/screen/accounting/model/flatStatementTransaction.dart';
 import 'package:society360_app/features/screen/accounting/payment_checkout_screen.dart';
 
+import '../../../core/shared/widgets/app_loader.dart';
+import '../../../core/shared/widgets/app_snackbar.dart';
 import '../../../core/theme/AppColors.dart';
+import '../../../injection.dart';
+import '../dashboard/model/society_dashboard_details_store.dart';
 import 'bloc/accounting_bloc.dart';
 import 'bloc/accounting_event.dart';
 import 'bloc/accounting_state.dart';
+import 'model/flatStatementResponse.dart';
 import 'model/invoice_Item.dart';
 import 'package:go_router/go_router.dart';
 
 import 'model/payment_checkout_args.dart';
+
+
 
 class DuesScreen extends StatefulWidget {
   final AccountingBloc accountingBloc;
@@ -25,40 +36,90 @@ class DuesScreen extends StatefulWidget {
 }
 
 class _DuesScreenState extends State<DuesScreen> {
-  // Track selected invoice indices
   Set<int> _selectedIndices = {};
   bool _isInitialized = false;
 
   @override
-  Widget build(BuildContext context) {
-    return BlocBuilder<AccountingBloc, AccountingState>(
-      bloc: widget.accountingBloc,
-      builder: (context, state) {
-        print('state.invoices.length: ${state.invoices.length}');
+  void initState() {
+    super.initState();
+    _triggerLoadStatement();
+  }
 
-        // Automatically select all items on initial load
-        if (!_isInitialized && state.invoices.isNotEmpty) {
-          _selectedIndices = Set.from(List.generate(state.invoices.length, (index) => index));
+  void _triggerLoadStatement() {
+    final details = sl<SocietyDashboardDetailsStore>().details;
+    if (details != null) {
+      _isInitialized = false;
+      _selectedIndices = {};
+      widget.accountingBloc.add(
+        LoadStatement(
+          flatId: details.flatId.toString(),
+          societyId: details.societyId,
+          buildingId: details.buildingId.toString(),
+          fromDate: null,
+          toDate: null,
+        ),
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    hideOverlayLoader();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return BlocConsumer<AccountingBloc, AccountingState>(
+      bloc: widget.accountingBloc,
+      listenWhen: (previous, current) =>
+      previous.status != current.status ||
+          previous.errorMessage != current.errorMessage,
+      listener: (context, state) {
+        if (state.status == AccountingStatus.loading ||
+            state.status == AccountingStatus.initial) {
+          showOverlayLoader(context, message: 'Loading Dues...');
+        } else {
+          hideOverlayLoader();
+        }
+
+        if (state.status == AccountingStatus.failure &&
+            state.errorMessage != null) {
+          AppSnackbar.error(context, state.errorMessage!);
+        }
+      },
+      builder: (context, state) {
+        final FlatStatementResponse statement = state.statements;
+        final List<FlatStatementTransaction> transactions = statement.transactions;
+
+        debugPrint(
+          'status=${state.status}, txCount=${transactions.length}, '
+              'outstanding=${statement.outstandingBalance}, error=${state.errorMessage}',
+        );
+
+        if (!_isInitialized && transactions.isNotEmpty) {
+          _selectedIndices = Set.from(
+            List.generate(transactions.length, (index) => index),
+          );
           _isInitialized = true;
         }
 
         final bool isAllSelected =
-            state.invoices.isNotEmpty && _selectedIndices.length == state.invoices.length;
+            transactions.isNotEmpty &&
+                _selectedIndices.length == transactions.length;
 
-        // Calculate total amount based ONLY on selected items
         double totalSelectedAmount = 0.0;
-        final List<InvoiceItem> selectedInvoices = [];
-        for (int i = 0; i < state.invoices.length; i++) {
+        final List<FlatStatementTransaction> selectedTransactions = [];
+        for (int i = 0; i < transactions.length; i++) {
           if (_selectedIndices.contains(i)) {
-            totalSelectedAmount += state.invoices[i].totalAmount;
-            selectedInvoices.add(state.invoices[i]);
+            totalSelectedAmount += transactions[i].dueAmount ?? 0.0;
+            selectedTransactions.add(transactions[i]);
           }
         }
 
         return ListView(
           padding: const EdgeInsets.all(10),
           children: [
-            // Total Due Summary Card
             Container(
               padding: const EdgeInsets.all(24),
               decoration: BoxDecoration(
@@ -69,23 +130,40 @@ class _DuesScreenState extends State<DuesScreen> {
                 children: [
                   const Text(
                     "SELECTED TOTAL DUE",
-                    style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold,
+                    ),
                   ),
                   const SizedBox(height: 6),
                   Text(
                     "₹${totalSelectedAmount.toStringAsFixed(2)}",
-                    style: const TextStyle(color: Colors.white, fontSize: 25, fontWeight: FontWeight.bold),
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 25,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    "Statement Due: ₹${statement.totalDueAmount.toStringAsFixed(2)} • "
+                        "Outstanding: ₹${statement.outstandingBalance.toStringAsFixed(2)}",
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      color: Colors.white70,
+                      fontSize: 12,
+                    ),
                   ),
                   const SizedBox(height: 16),
                   ElevatedButton(
                     onPressed: _selectedIndices.isEmpty
                         ? null
                         : () {
-                      // TODO: Trigger full payment for selected invoices
                       _onProceedPayment(
                         amount: totalSelectedAmount,
                         isPartial: false,
-                        invoices: selectedInvoices,
+                        transactions: selectedTransactions,
                       );
                     },
                     style: ElevatedButton.styleFrom(
@@ -97,7 +175,10 @@ class _DuesScreenState extends State<DuesScreen> {
                       _selectedIndices.isEmpty
                           ? "SELECT ITEMS TO PAY"
                           : "PAY SELECTED (${_selectedIndices.length}) - ₹${totalSelectedAmount.toStringAsFixed(2)}",
-                      style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.black),
+                      style: const TextStyle(
+                        fontWeight: FontWeight.bold,
+                        color: Colors.black,
+                      ),
                     ),
                   ),
                   if (_selectedIndices.isNotEmpty && totalSelectedAmount > 0) ...[
@@ -110,7 +191,7 @@ class _DuesScreenState extends State<DuesScreen> {
                           context: context,
                           title: 'Pay Partial (${_selectedIndices.length} Selected)',
                           maxAmount: totalSelectedAmount,
-                          invoices: selectedInvoices,
+                          transactions: selectedTransactions,
                         ),
                         icon: const Icon(Icons.pie_chart_outline, size: 18),
                         label: const Text(
@@ -120,7 +201,9 @@ class _DuesScreenState extends State<DuesScreen> {
                         style: OutlinedButton.styleFrom(
                           foregroundColor: Colors.white,
                           side: const BorderSide(color: Color(0xFF00C2CB)),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(24),
+                          ),
                         ),
                       ),
                     ),
@@ -128,26 +211,33 @@ class _DuesScreenState extends State<DuesScreen> {
                 ],
               ),
             ),
-
-            // Select All / Deselect All Header Row
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 4.0),
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Text(
-                    "Invoices (${_selectedIndices.length}/${state.invoices.length} selected)",
-                    style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Colors.grey),
+                    "Invoices (${_selectedIndices.length}/${transactions.length} selected)",
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.bold,
+                      color: Colors.grey,
+                    ),
                   ),
                   TextButton.icon(
-                    onPressed: () {
+                    onPressed: transactions.isEmpty
+                        ? null
+                        : () {
                       setState(() {
                         if (isAllSelected) {
-                          _selectedIndices.clear(); // Deselect all
+                          _selectedIndices.clear();
                         } else {
                           _selectedIndices = Set.from(
-                            List.generate(state.invoices.length, (index) => index),
-                          ); // Select all
+                            List.generate(
+                              transactions.length,
+                                  (index) => index,
+                            ),
+                          );
                         }
                       });
                     },
@@ -163,26 +253,44 @@ class _DuesScreenState extends State<DuesScreen> {
                 ],
               ),
             ),
-
-            // Invoice List with Checkboxes
-            ...state.invoices.asMap().entries.map((entry) {
+            ...transactions.asMap().entries.map((entry) {
               final index = entry.key;
-              final inv = entry.value;
-              final isSelected = _selectedIndices.contains(index);
-              final statusColor = switch (inv.status.toUpperCase()) {
-                'PAID' => Colors.green,
-                'PENDING' => Colors.orange,
-                'OVERDUE' => Colors.red,
+              final FlatStatementTransaction transaction = entry.value;
+              final bool isSelected = _selectedIndices.contains(index);
+              final String statusText = transaction.invoiceStatus ??
+                  transaction.paymentStatus ??
+                  'PENDING';
+              final double dueAmt = transaction.dueAmount ?? 0.0;
+
+              final statusColor = switch (statusText.toUpperCase()) {
+                'PAID' => AppColors.success,
+                'PENDING' => AppColors.warning,
+                'OVERDUE' => AppColors.error,
+                'PARTIALLY_PAID' => AppColors.info,
+                'CREDITED' => AppColors.success,
+                'CANCELLED' => AppColors.error,
                 _ => Colors.blueGrey,
               };
+
               return Card(
                 margin: const EdgeInsets.only(bottom: 10),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
                 child: ListTile(
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 8,
+                  ),
                   title: Text(
-                    inv.title,
-                    style: const TextStyle(color: Colors.black, fontSize: 17, fontWeight: FontWeight.bold),
+                    transaction.invoiceType ??
+                        transaction.transactionType ??
+                        'Invoice',
+                    style: const TextStyle(
+                      color: Colors.black,
+                      fontSize: 17,
+                      fontWeight: FontWeight.bold,
+                    ),
                   ),
                   subtitle: Padding(
                     padding: const EdgeInsets.only(top: 4.0),
@@ -190,12 +298,15 @@ class _DuesScreenState extends State<DuesScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Invoice: ${inv.invoiceNumber}',
+                          'Invoice: ${transaction.invoiceNumber ?? 'N/A'}',
                           style: TextStyle(color: statusColor, fontSize: 13),
                         ),
                         Text(
-                          'Due: ${inv.dueDate.day}/${inv.dueDate.month}/${inv.dueDate.year}',
-                          style: TextStyle(color: Colors.grey.shade700, fontSize: 14),
+                          'Due: ${_formatDateString(transaction.dueDate)}',
+                          style: TextStyle(
+                            color: Colors.grey.shade700,
+                            fontSize: 14,
+                          ),
                         ),
                       ],
                     ),
@@ -203,24 +314,30 @@ class _DuesScreenState extends State<DuesScreen> {
                   trailing: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      // Amount & Status Badge
                       Column(
                         mainAxisAlignment: MainAxisAlignment.center,
                         crossAxisAlignment: CrossAxisAlignment.end,
                         children: [
                           Text(
-                            "₹${inv.totalAmount.toStringAsFixed(2)}",
-                            style: const TextStyle(color: Colors.black, fontSize: 16, fontWeight: FontWeight.bold),
+                            "₹${dueAmt.toStringAsFixed(2)}",
+                            style: const TextStyle(
+                              color: Colors.black,
+                              fontSize: 16,
+                              fontWeight: FontWeight.bold,
+                            ),
                           ),
                           const SizedBox(height: 4),
                           Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 2,
+                            ),
                             decoration: BoxDecoration(
                               color: statusColor.withOpacity(0.12),
                               borderRadius: BorderRadius.circular(10),
                             ),
                             child: Text(
-                              inv.status,
+                              statusText,
                               style: TextStyle(
                                 fontSize: 11,
                                 color: statusColor,
@@ -231,11 +348,12 @@ class _DuesScreenState extends State<DuesScreen> {
                         ],
                       ),
                       const SizedBox(width: 8),
-                      // Checkbox for selection
                       Checkbox(
                         value: isSelected,
                         activeColor: const Color(0xFF0F2D52),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(4),
+                        ),
                         onChanged: (bool? value) {
                           setState(() {
                             if (value == true) {
@@ -248,7 +366,7 @@ class _DuesScreenState extends State<DuesScreen> {
                       ),
                     ],
                   ),
-                  onTap: () => _showInvoiceDetails(context, inv),
+                  onTap: () => _showInvoiceDetails(context, transaction),
                 ),
               );
             }),
@@ -258,14 +376,21 @@ class _DuesScreenState extends State<DuesScreen> {
     );
   }
 
+  String _formatDateString(String? rawDate) {
+    if (rawDate == null || rawDate.trim().isEmpty) return 'N/A';
+    final parsed = DateTime.tryParse(rawDate);
+    if (parsed == null) return rawDate;
+    return DateFormat('dd/MM/yyyy').format(parsed);
+  }
+
   void _showPartialPaymentSheet({
     required BuildContext context,
     required String title,
     required double maxAmount,
-    required List<InvoiceItem> invoices,
+    required List<FlatStatementTransaction> transactions,
   }) {
     final TextEditingController amountController = TextEditingController(
-      text: (maxAmount / 2).toStringAsFixed(0),
+      text: (maxAmount / 2).toStringAsFixed(2),
     );
     String? errorText;
 
@@ -276,7 +401,7 @@ class _DuesScreenState extends State<DuesScreen> {
       builder: (ctx) => StatefulBuilder(
         builder: (sheetContext, setSheetState) {
           void applyPercentage(double fraction) {
-            final calculated = (maxAmount * fraction);
+            final calculated = maxAmount * fraction;
             amountController.text = calculated.toStringAsFixed(2);
             setSheetState(() => errorText = null);
           }
@@ -284,12 +409,15 @@ class _DuesScreenState extends State<DuesScreen> {
           void submitPartial() {
             final parsed = double.tryParse(amountController.text.trim());
             if (parsed == null || parsed <= 0) {
-              setSheetState(() => errorText = 'Enter a valid amount greater than ₹0');
+              setSheetState(
+                    () => errorText = 'Enter a valid amount greater than ₹0',
+              );
               return;
             }
             if (parsed > maxAmount) {
               setSheetState(
-                    () => errorText = 'Amount cannot exceed ₹${maxAmount.toStringAsFixed(2)}',
+                    () => errorText =
+                'Amount cannot exceed ₹${maxAmount.toStringAsFixed(2)}',
               );
               return;
             }
@@ -297,7 +425,7 @@ class _DuesScreenState extends State<DuesScreen> {
             _onProceedPayment(
               amount: parsed,
               isPartial: parsed < maxAmount,
-              invoices: invoices,
+              transactions: transactions,
             );
           }
 
@@ -348,7 +476,9 @@ class _DuesScreenState extends State<DuesScreen> {
                     const SizedBox(height: 16),
                     TextField(
                       controller: amountController,
-                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
                       autofocus: true,
                       decoration: InputDecoration(
                         labelText: 'Enter Amount (₹)',
@@ -414,19 +544,17 @@ class _DuesScreenState extends State<DuesScreen> {
   Future<void> _onProceedPayment({
     required double amount,
     required bool isPartial,
-    required List<InvoiceItem> invoices,
+    required List<FlatStatementTransaction> transactions,
   }) async {
     if (!mounted) return;
 
     final result = await context.push<PaymentCheckoutResult>(
-      '/payment-checkout', // or AppRouter.paymentCheckout
+      '/payment-checkout',
       extra: PaymentCheckoutArgs(
         payableAmount: amount,
         isPartial: isPartial,
-        invoices: invoices,
+        transactions: transactions,
         onPaymentConfirm: (checkoutResult) {
-          // TODO: Dispatch event to AccountingBloc
-          // widget.accountingBloc.add(SubmitPaymentEvent(checkoutResult));
           debugPrint(
             'Confirmed -> Total: ₹${checkoutResult.finalTotal.toStringAsFixed(2)}, '
                 'Method: ${checkoutResult.method.name}, Ref: ${checkoutResult.paymentReference}, '
@@ -437,19 +565,32 @@ class _DuesScreenState extends State<DuesScreen> {
     );
 
     if (result != null && mounted) {
-      // Optional: refresh dues / clear selection or show confirmation
       debugPrint('Returned from checkout with ref: ${result.paymentReference}');
+      _triggerLoadStatement();
     }
   }
 
-  void _showInvoiceDetails(BuildContext context, InvoiceItem item) {
-    final statusColor = switch (item.status.toUpperCase()) {
+  void _showInvoiceDetails(
+      BuildContext context,
+      FlatStatementTransaction transActions,
+      ) {
+    final String statusText = transActions.invoiceStatus ??
+        transActions.paymentStatus ??
+        'PENDING';
+    final double dueAmt = transActions.dueAmount ?? 0.0;
+    final double paidAmt = transActions.paidAmount ?? 0.0;
+    final double creditAdj = transActions.creditAdjustmentAmount ?? 0.0;
+    final bool isPaid = statusText.toUpperCase() == 'PAID';
+
+    final statusColor = switch (statusText.toUpperCase()) {
       'PAID' => AppColors.success,
       'PENDING' => AppColors.warning,
       'OVERDUE' => AppColors.error,
+      'PARTIALLY_PAID' => AppColors.info,
+      'CREDITED' => AppColors.success,
+      'CANCELLED' => AppColors.error,
       _ => AppColors.textSecondary,
     };
-    final bool isPaid = item.status.toUpperCase() == 'PAID';
 
     showModalBottomSheet<void>(
       context: context,
@@ -490,7 +631,9 @@ class _DuesScreenState extends State<DuesScreen> {
                   children: [
                     Expanded(
                       child: Text(
-                        item.title,
+                        transActions.invoiceType ??
+                            transActions.transactionType ??
+                            'Invoice',
                         style: const TextStyle(
                           color: AppColors.textPrimary,
                           fontSize: 20,
@@ -508,7 +651,7 @@ class _DuesScreenState extends State<DuesScreen> {
                         borderRadius: BorderRadius.circular(20),
                       ),
                       child: Text(
-                        item.status,
+                        statusText,
                         style: TextStyle(
                           color: statusColor,
                           fontSize: 12,
@@ -520,7 +663,7 @@ class _DuesScreenState extends State<DuesScreen> {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  'Invoice ${item.invoiceNumber}',
+                  'Invoice ${transActions.invoiceNumber ?? 'N/A'}',
                   style: const TextStyle(
                     color: AppColors.textSecondary,
                     fontSize: 13,
@@ -548,7 +691,7 @@ class _DuesScreenState extends State<DuesScreen> {
                       ),
                       const SizedBox(height: 6),
                       Text(
-                        '₹${item.totalAmount.toStringAsFixed(2)}',
+                        '₹${dueAmt.toStringAsFixed(2)}',
                         style: const TextStyle(
                           color: Colors.white,
                           fontSize: 28,
@@ -562,34 +705,41 @@ class _DuesScreenState extends State<DuesScreen> {
                 _invoiceDetailRow(
                   Icons.calendar_today_outlined,
                   'Due date',
-                  '${item.dueDate.day}/${item.dueDate.month}/${item.dueDate.year}',
+                  _formatDateString(transActions.dueDate),
                 ),
                 _invoiceDetailRow(
                   Icons.receipt_long_outlined,
                   'Billing month',
-                  item.billingMonth,
+                  transActions.billingMonth ?? 'N/A',
                 ),
                 _invoiceDetailRow(
                   Icons.home_outlined,
                   'Flat / Building',
-                  '${item.flatId} / ${item.buildingId}',
+                  '${transActions.flatId ?? '-'} / ${transActions.buildingId ?? '-'}',
                 ),
                 _invoiceDetailRow(
                   Icons.payments_outlined,
-                  'Invoice DueAmount',
-                  '₹${item.dueAmount.toStringAsFixed(2)}',
+                  'Due Amount',
+                  '₹${dueAmt.toStringAsFixed(2)}',
                 ),
                 _invoiceDetailRow(
-                  Icons.warning_amber_outlined,
-                  'Penalty',
-                  '₹${item.penaltyAmount.toStringAsFixed(2)}',
+                  Icons.check_circle_outline,
+                  'Paid Amount',
+                  '₹${paidAmt.toStringAsFixed(2)}',
                 ),
                 _invoiceDetailRow(
-                  Icons.info_outline,
-                  'Penalty Reason',
-                  '${item.penaltyReason}',
+                  Icons.tune,
+                  'Credit Adjustment',
+                  '₹${creditAdj.toStringAsFixed(2)}',
                 ),
-                if (item.description.trim().isNotEmpty) ...[
+                if (transActions.penaltyReason != null &&
+                    transActions.penaltyReason!.trim().isNotEmpty)
+                  _invoiceDetailRow(
+                    Icons.info_outline,
+                    'Penalty Reason',
+                    transActions.penaltyReason!,
+                  ),
+                if ((transActions.description ?? '').trim().isNotEmpty) ...[
                   const SizedBox(height: 12),
                   const Text(
                     'Description',
@@ -600,7 +750,7 @@ class _DuesScreenState extends State<DuesScreen> {
                   ),
                   const SizedBox(height: 6),
                   Text(
-                    item.description,
+                    transActions.description!,
                     style: const TextStyle(
                       color: AppColors.textSecondary,
                       height: 1.4,
@@ -630,7 +780,7 @@ class _DuesScreenState extends State<DuesScreen> {
                 else
                   Row(
                     children: [
-                      if (item.totalAmount > 0) ...[
+                      if (dueAmt > 0) ...[
                         Expanded(
                           child: SizedBox(
                             height: 50,
@@ -639,9 +789,10 @@ class _DuesScreenState extends State<DuesScreen> {
                                 Navigator.pop(ctx);
                                 _showPartialPaymentSheet(
                                   context: context,
-                                  title: 'Partial Payment - ${item.title}',
-                                  maxAmount: item.totalAmount,
-                                  invoices: [item],
+                                  title:
+                                  'Partial Payment - ${transActions.invoiceType ?? 'Invoice'}',
+                                  maxAmount: dueAmt,
+                                  transactions: [transActions],
                                 );
                               },
                               style: OutlinedButton.styleFrom(
@@ -667,9 +818,9 @@ class _DuesScreenState extends State<DuesScreen> {
                             onPressed: () {
                               Navigator.pop(ctx);
                               _onProceedPayment(
-                                amount: item.totalAmount,
+                                amount: dueAmt,
                                 isPartial: false,
-                                invoices: [item],
+                                transactions: [transActions],
                               );
                             },
                             style: ElevatedButton.styleFrom(
@@ -709,11 +860,15 @@ class _DuesScreenState extends State<DuesScreen> {
               style: const TextStyle(color: AppColors.textSecondary),
             ),
           ),
-          Text(
-            value,
-            style: const TextStyle(
-              color: AppColors.textPrimary,
-              fontWeight: FontWeight.w600,
+          const SizedBox(width: 8),
+          Flexible(
+            child: Text(
+              value,
+              textAlign: TextAlign.end,
+              style: const TextStyle(
+                color: AppColors.textPrimary,
+                fontWeight: FontWeight.w600,
+              ),
             ),
           ),
         ],
@@ -721,3 +876,4 @@ class _DuesScreenState extends State<DuesScreen> {
     );
   }
 }
+
