@@ -15,7 +15,7 @@ class FlatStatementTransaction {
   final DateTime? paidAt;
   final String? issuedBy;
   final String? creditIssueReason;
-  final int? creditIssuedAgainInstInvoiceId;
+  final int? creditIssuedAgainstInvoiceId;
 
   final String? societyId;
   final int? buildingId;
@@ -59,7 +59,7 @@ class FlatStatementTransaction {
     this.paidAt,
     this.issuedBy,
     this.creditIssueReason,
-    this.creditIssuedAgainInstInvoiceId,
+    this.creditIssuedAgainstInvoiceId,
     this.societyId,
     this.buildingId,
     this.flatId,
@@ -149,8 +149,8 @@ class FlatStatementTransaction {
       paidAt: readDateTime('paidAt'),
       issuedBy: readString('issuedBy'),
       creditIssueReason: readString('creditIssueReason'),
-      creditIssuedAgainInstInvoiceId:
-      readInt('creditIssuedAgainInstInvoiceId'),
+      creditIssuedAgainstInvoiceId:
+      readInt('creditIssuedAgainstInvoiceId'),
       societyId: readString('societyId'),
       buildingId: readInt('buildingId'),
       flatId: readInt('flatId'),
@@ -193,7 +193,7 @@ class FlatStatementTransaction {
     'paidAt': paidAt?.toIso8601String(),
     'issuedBy': issuedBy,
     'creditIssueReason': creditIssueReason,
-    'creditIssuedAgainInstInvoiceId': creditIssuedAgainInstInvoiceId,
+    'creditIssuedAgainstInvoiceId': creditIssuedAgainstInvoiceId,
     'societyId': societyId,
     'buildingId': buildingId,
     'flatId': flatId,

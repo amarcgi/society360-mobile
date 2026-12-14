@@ -188,21 +188,19 @@ class AppListShimmer extends StatelessWidget {
 
 
 
-
 OverlayEntry? _loaderEntry;
+OverlayState? _loaderOverlay;
 
 void showOverlayLoader(BuildContext context, {String? message}) {
-  if (_loaderEntry != null) return; // Prevent duplicate loaders
+  if (_loaderEntry != null) return;
 
   final entry = OverlayEntry(
     builder: (_) => Stack(
       children: [
-        // Dims background & blocks all user tap interactions
         const ModalBarrier(
           color: Colors.black54,
           dismissible: false,
         ),
-        // Centered loader card
         Center(
           child: AppFullScreenLoader(message: message),
         ),
@@ -213,14 +211,32 @@ void showOverlayLoader(BuildContext context, {String? message}) {
   _loaderEntry = entry;
 
   WidgetsBinding.instance.addPostFrameCallback((_) {
-    final overlay = Overlay.of(context, rootOverlay: true);
-    if (overlay != null && _loaderEntry == entry) {
-      overlay.insert(entry);
+    if (!identical(_loaderEntry, entry)) return;
+
+    final overlay = Overlay.maybeOf(context, rootOverlay: true);
+    if (overlay == null || !overlay.mounted) {
+      _loaderEntry = null;
+      entry.dispose();
+      return;
     }
+
+    _loaderOverlay = overlay;
+    overlay.insert(entry);
   });
 }
 
 void hideOverlayLoader() {
-  _loaderEntry?.remove();
+  final entry = _loaderEntry;
+  final overlay = _loaderOverlay;
+
+  // Clear first so repeated or reentrant calls cannot remove the entry twice.
   _loaderEntry = null;
+  _loaderOverlay = null;
+
+  if (entry == null) return;
+
+  if (overlay?.mounted == true) {
+    entry.remove();
+  }
+  entry.dispose();
 }

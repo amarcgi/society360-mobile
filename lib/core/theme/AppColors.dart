@@ -9,6 +9,8 @@ class AppColors {
   static const Color primaryLight= Color(0xFF1A4A7A);
   static const Color accent      = Color(0xFF00C2CB);
   static const Color accentLight = Color(0xFF80E5E9);
+  static const Color accentRed  = Color(0xFFFF4D4F);
+
 
   // ── Background ───────────────────────────
   static const Color background  = Color(0xFFF5F7FA);
